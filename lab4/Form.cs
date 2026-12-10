@@ -20,7 +20,6 @@ namespace Lab2
 
         private const int SidebarWidth = 400;
 
-        // === ИСПРАВЛЕНО: Кэширование графических ресурсов для OnPaint ===
         private readonly Font infoFont = new Font("Segoe UI", 9.5f);
         private readonly SolidBrush infoBrush = new SolidBrush(Color.FromArgb(230, 20, 20, 20));
         private readonly SolidBrush infoBgBrush = new SolidBrush(Color.FromArgb(215, 255, 255, 255));
@@ -41,7 +40,6 @@ namespace Lab2
         private int selectedNode = -1, selectedEdge = -1, selectedFace = -1, selectedTet = -1;
         private PointF[] projXY; private double[] projDepth;
 
-        // === ПОЛЯ ДЛЯ ЛР4 ===
         private double fieldMinX, fieldMaxX, fieldMinY, fieldMaxY;
         private double[] nodeValues;
 
@@ -94,7 +92,7 @@ namespace Lab2
                 if (e.KeyCode == Keys.D1) { mode = 1; Invalidate(); }
                 if (e.KeyCode == Keys.D2) { mode = 0; Invalidate(); }
                 if (e.KeyCode == Keys.D3) { mode = 2; Invalidate(); }
-                if (e.KeyCode == Keys.D4) { mode = 3; VerifyFieldBCs(); Invalidate(); } // ЛР4
+                if (e.KeyCode == Keys.D4) { mode = 3; VerifyFieldBCs(); Invalidate(); }
                 if (e.KeyCode == Keys.R) { angleX = 0.55; angleY = 0.75; zoom = 1.0; Invalidate(); }
                 if (e.KeyCode == Keys.Escape) Close();
                 if (e.KeyCode == Keys.N) rbNode.Checked = true;
@@ -269,7 +267,6 @@ namespace Lab2
             return b;
         }
 
-        // ===== ОБРАБОТЧИКИ КНОПОК ЛР3 =====
         private void BtnAssemble_Click()
         {
             try
@@ -277,6 +274,8 @@ namespace Lab2
                 infoBox.AppendText("\n--- ЛР3: Сборка матрицы... ---\n");
                 lab3.AssembleSystem();
                 infoBox.AppendText($"Успех! Размер СЛАУ: {lab3.A.Size}\n");
+                if (!string.IsNullOrEmpty(lab3.LastExportPath))
+                    infoBox.AppendText($"Объемы КЭ сохранены в файл:\n{lab3.LastExportPath}\n");
             }
             catch (Exception ex) { infoBox.AppendText($"Ошибка: {ex.Message}\n"); }
         }
@@ -318,10 +317,6 @@ namespace Lab2
             else MessageBox.Show("Тест не пройден! Проверьте лог.", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
-        // =========================================================
-        //  ЛР4: ВИЗУАЛИЗАЦИЯ ПОЛЯ НА 3D-ПОВЕРХНОСТИ
-        // =========================================================
-
         private void VerifyFieldBCs()
         {
             if (mesh.Nodes.Count == 0) return;
@@ -336,24 +331,17 @@ namespace Lab2
             bool ok = Math.Abs(uLeft) < 1e-10 && Math.Abs(uRight - 1.0) < 1e-10;
             infoBox.AppendText(ok ? "  КУ выполнены ✓\n" : "  КУ НЕ выполнены ✗\n");
         }
-
         private double EvaluateQ(double x, double y)
         {
-            // Чтобы изолинии были красивыми кривыми, зададим функцию u = x^2 + y^2.
-            // Но чтобы значения попадали в диапазон [0, 1], мы их нормируем.
+            double nx = (x - fieldMinX) / Math.Max(1e-12, fieldMaxX - fieldMinX);
+            double ny = (y - fieldMinY) / Math.Max(1e-12, fieldMaxY - fieldMinY);
+            double linearPart = nx;
+            
+            double curvePart = 0.3 * Math.Sin(Math.PI * nx) * Math.Sin(Math.PI * ny);
 
-            double maxX = fieldMaxX;
-            double maxY = fieldMaxY;
-
-            // Тестовая функция: параболоид (как воронка)
-            double val = (x * x + y * y) / (maxX * maxX + maxY * maxY);
-
-            // Если хочешь оставить оригинальную линейную функцию (вертикальные полосы), 
-            // раскомментируй строку ниже, а параболоид закомментируй:
-            // return (x - fieldMinX) / (maxX - fieldMinX);
-
-            return val;
+            return linearPart + curvePart;
         }
+
         private void UpdateFieldValues()
         {
             if (mesh.Nodes.Count == 0) return;
@@ -399,12 +387,10 @@ namespace Lab2
                 double qb = nodeValues[it.b];
                 double qc = nodeValues[it.c];
 
-                // 1. Заливка (ИСПОЛЬЗУЕМ ГОТОВУЮ ПАЛИТРУ, ЧТОБЫ ИЗБЕЖАТЬ УТЕЧЕК ПАМЯТИ)
                 double qAvg = (qa + qb + qc) / 3.0;
                 int colorIdx = (int)(Math.Max(0, Math.Min(1, qAvg)) * 15);
                 g.FillPolygon(palette[colorIdx], pts);
 
-                // 2. Изолинии (Marching Triangles)
                 double qmin = Math.Min(qa, Math.Min(qb, qc));
                 double qmax = Math.Max(qa, Math.Max(qb, qc));
 
@@ -419,7 +405,6 @@ namespace Lab2
                         g.DrawLine(fieldIsoPen, inter[0], inter[1]);
                 }
 
-                // 3. Контур грани
                 g.DrawPolygon(fieldEdgePen, pts);
             }
         }
@@ -428,18 +413,23 @@ namespace Lab2
                                float x1, float y1, float x2, float y2,
                                double q1, double q2)
         {
-            if ((q1 - level) * (q2 - level) < 0)
+            if ((q1 - level) * (q2 - level) <= 0 && Math.Abs(q2 - q1) > 1e-12)
             {
                 double t = (level - q1) / (q2 - q1);
-                pts.Add(new PointF(
-                    (float)(x1 + t * (x2 - x1)),
-                    (float)(y1 + t * (y2 - y1))));
+                if (t >= 0 && t <= 1)
+                {
+                    var p = new PointF(
+                        (float)(x1 + t * (x2 - x1)),
+                        (float)(y1 + t * (y2 - y1)));
+
+                    // Избегаем добавления одинаковых точек
+                    foreach (var e in pts)
+                        if (Math.Abs(e.X - p.X) < 1e-3 && Math.Abs(e.Y - p.Y) < 1e-3) return;
+                    pts.Add(p);
+                }
             }
         }
 
-        // =========================================================
-        //  СТАРЫЙ КОД НИЖЕ
-        // =========================================================
         private void LookupNode()
         {
             if (!int.TryParse(tbNodeId.Text, out int id)) return; id -= 1;

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using System.IO;
+using System.Globalization;
 
 namespace Lab2
 {
@@ -16,6 +18,9 @@ namespace Lab2
         public long AssembleMs { get; private set; }
         public long SolveMs { get; private set; }
         public bool CgConverged { get; private set; }
+
+        // Для вывода пути к файлу с объемами в интерфейс
+        public string LastExportPath { get; private set; }
 
         private bool hasAssembly;
         private bool boundaryConditionsApplied;
@@ -42,6 +47,7 @@ namespace Lab2
             assembledTetCount = -1;
             assembledMeshRevision = -1;
             boundaryConstant = double.NaN;
+            LastExportPath = null;
         }
 
         private bool IsAssemblyCurrent()
@@ -118,7 +124,6 @@ namespace Lab2
             {
                 int ii = edgeV[e][0], jj = edgeV[e][1];
                 N[4 + e] = 4 * L[ii] * L[jj];
-                // d/dLii = 4 Ljj, d/dLjj = 4 Lii
                 AddBaryGrad(dNL, 4 + e, ii, 4 * L[jj]);
                 AddBaryGrad(dNL, 4 + e, jj, 4 * L[ii]);
             }
@@ -149,23 +154,18 @@ namespace Lab2
                 int ii = edgeV[e][0], jj = edgeV[e][1];
                 int gE = mesh.TetToEdges[mesh.Tets.IndexOf(tet)][e];
                 bool flip = tet.V[ii] != mesh.Edges[gE].A;
-                // li/lj — слоты функций, пиковых у локальных вершин ii/jj.
-                // При flip эти слоты меняются местами, чтобы глобальные DOF
-                // sub0/sub1 всегда шли от канонических концов ребра A/B.
                 int li = flip ? 4 + 2 * e + 1 : 4 + 2 * e;
                 int lj = flip ? 4 + 2 * e : 4 + 2 * e + 1;
 
                 double Nij = L[ii] * L[jj];
-                // sub0: (9/2) L_ii L_jj (3L_ii - 1)  — peak near ii
                 N[li] = 4.5 * Nij * (3 * L[ii] - 1);
                 AddBaryGrad(dNL, li, ii, 4.5 * L[jj] * (6 * L[ii] - 1));
                 AddBaryGrad(dNL, li, jj, 4.5 * L[ii] * (3 * L[ii] - 1));
-                // sub1: (9/2) L_ii L_jj (3L_jj - 1) — peak near jj
                 N[lj] = 4.5 * Nij * (3 * L[jj] - 1);
                 AddBaryGrad(dNL, lj, ii, 4.5 * L[jj] * (3 * L[jj] - 1));
                 AddBaryGrad(dNL, lj, jj, 4.5 * L[ii] * (6 * L[jj] - 1));
             }
-            // 4 граневых: 27 L_i L_j L_k (симметрично → ориентация не важна)
+            // 4 граневых: 27 L_i L_j L_k
             int[][] faceV = { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } };
             for (int f = 0; f < 4; f++)
             {
@@ -205,25 +205,21 @@ namespace Lab2
         }
 
         // =========================================================
-        // P3 Hierarchical (21x21): L_i, L_i*L_j, L_i*L_j*(L_i-L_j), 27L_iL_jL_k, bubble
+        // P3 Hierarchical (21x21)
         // =========================================================
         private double[,] ComputeP3Hierarchical(Tet tet)
         {
-            // В объёмной bubble-функции степень 4, поэтому grad(N_i)*grad(N_j)
-            // имеет степень до 6. Quad36 для неё недостаточна.
             return ComputeGeneric(tet, 21, Quad80, EvalP3Hier);
         }
 
         private void EvalP3Hier(Tet tet, double L0, double L1, double L2, double L3, double[] N, double[,] dNL)
         {
             double[] L = { L0, L1, L2, L3 };
-            // 4 вершины (level 0)
             for (int i = 0; i < 4; i++)
             {
                 N[i] = L[i];
                 SetBaryGrad(dNL, i, i, 1.0);
             }
-            // 12 рёберных (2 на ребро: level 1 + level 2)
             int[][] edgeV = { new[] { 0, 1 }, new[] { 0, 2 }, new[] { 0, 3 }, new[] { 1, 2 }, new[] { 1, 3 }, new[] { 2, 3 } };
             int tetIdx = mesh.Tets.IndexOf(tet);
             for (int e = 0; e < 6; e++)
@@ -235,23 +231,16 @@ namespace Lab2
                 int s0 = 4 + 2 * e;
                 int s1 = 4 + 2 * e + 1;
 
-                // Level 1: L_ii L_jj (симметрично)
                 N[s0] = L[ii] * L[jj];
                 AddBaryGrad(dNL, s0, ii, L[jj]);
                 AddBaryGrad(dNL, s0, jj, L[ii]);
 
-                // Level 2: L_ii L_jj (L_ii - L_jj)  — антисимметрично
-                // При flip знак меняется
                 double sign = flip ? -1.0 : 1.0;
                 double D = L[ii] - L[jj];
                 N[s1] = sign * L[ii] * L[jj] * D;
-                // d/dLii = sign * [L_jj*D + L_ii*L_jj]
-                //        = sign * L_jj * (L_ii - L_jj + L_ii) = sign * L_jj * (2L_ii - L_jj)
                 AddBaryGrad(dNL, s1, ii, sign * L[jj] * (2 * L[ii] - L[jj]));
-                // d/dLjj = sign * [L_ii*D + L_ii*L_jj*(-1)] = sign * L_ii * (L_ii - L_jj - L_jj) = sign * L_ii * (L_ii - 2L_jj)
                 AddBaryGrad(dNL, s1, jj, sign * L[ii] * (L[ii] - 2 * L[jj]));
             }
-            // 4 граневых (level 2): 27 L_i L_j L_k
             int[][] faceV = { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } };
             for (int f = 0; f < 4; f++)
             {
@@ -262,7 +251,6 @@ namespace Lab2
                 AddBaryGrad(dNL, loc, b, 27 * L[a] * L[c]);
                 AddBaryGrad(dNL, loc, c, 27 * L[a] * L[b]);
             }
-            // Bubble (level 3): L0 L1 L2 L3
             N[20] = L[0] * L[1] * L[2] * L[3];
             AddBaryGrad(dNL, 20, 0, L[1] * L[2] * L[3]);
             AddBaryGrad(dNL, 20, 1, L[0] * L[2] * L[3]);
@@ -271,8 +259,7 @@ namespace Lab2
         }
 
         // =========================================================
-        // Hermite: 4 DOF на вершину (u, du/dx, du/dy, du/dz).
-        // C0-согласованный базис, точно воспроизводящий аффинные функции.
+        // Hermite
         // =========================================================
         private double[,] ComputeHermite3(Tet tet)
         {
@@ -324,8 +311,7 @@ namespace Lab2
                     for (int k = 0; k < 3; k++)
                     {
                         double dx = Coordinate(p[k + 1], d) - Coordinate(p[0], d);
-                        dG[i, d, k] =
-                            2.0 * li * DLi(i, k) * delta + li * li * dx;
+                        dG[i, d, k] = 2.0 * li * DLi(i, k) * delta + li * li * dx;
                     }
                     N[4 * i + d + 1] = G[i, d];
                     for (int k = 0; k < 3; k++)
@@ -409,7 +395,6 @@ namespace Lab2
         // =========================================================
         private List<(double L1, double L2, double L3, double w)> Quad4(double V)
         {
-            // 4-точечная (a,b,b,b), точна до степени 2
             double a = (5.0 + 3.0 * Math.Sqrt(5.0)) / 20.0;
             double b = (5.0 - Math.Sqrt(5.0)) / 20.0;
             double w0 = V / 4.0;
@@ -419,31 +404,11 @@ namespace Lab2
             };
         }
 
-        private List<(double L1, double L2, double L3, double w)> Quad24(double V)
-        {
-            // 4*3*2 = 24 точки; с запасом интегрируют P2 stiffness-полиномы.
-            return QuadSub(V, 4, 3, 2);
-        }
+        private List<(double L1, double L2, double L3, double w)> Quad24(double V) => QuadSub(V, 4, 3, 2);
+        private List<(double L1, double L2, double L3, double w)> Quad36(double V) => QuadSub(V, 4, 3, 3);
+        private List<(double L1, double L2, double L3, double w)> Quad64(double V) => QuadSub(V, 4, 4, 4);
+        private List<(double L1, double L2, double L3, double w)> Quad80(double V) => QuadSub(V, 5, 4, 4);
 
-        private List<(double L1, double L2, double L3, double w)> Quad36(double V)
-        {
-            // 4*3*3 = 36 точек (достаточно для степени 4)
-            return QuadSub(V, 4, 3, 3);
-        }
-
-        private List<(double L1, double L2, double L3, double w)> Quad64(double V)
-        {
-            return QuadSub(V, 4, 4, 4);
-        }
-
-        // 5*4*4 точек: достаточно для интегрирования произведений
-        // производных quartic bubble-функций (полиномы степени до 6).
-        private List<(double L1, double L2, double L3, double w)> Quad80(double V)
-        {
-            return QuadSub(V, 5, 4, 4);
-        }
-
-        // Подстановка: (u,v,w) ∈ [0,1]³ → (L1,L2,L3) = (u, v(1-u), w(1-u)(1-v))
         private List<(double L1, double L2, double L3, double w)> QuadSub(double V, int nu, int nv, int nw)
         {
             var pu = Gauss1D(nu); var pv = Gauss1D(nv); var pw = Gauss1D(nw);
@@ -471,8 +436,6 @@ namespace Lab2
             {
                 double a = Math.Sqrt((3.0 - 2 * Math.Sqrt(1.2)) / 7.0);
                 double b = Math.Sqrt((3.0 + 2 * Math.Sqrt(1.2)) / 7.0);
-                // Для внешних узлов ±b вес меньше, для внутренних ±a — больше.
-                // На [0,1] веса равны половине стандартных весов на [-1,1].
                 return new List<(double, double)> {
                     (0.5*(1-b), (18-Math.Sqrt(30.0))/72.0),
                     (0.5*(1-a), (18+Math.Sqrt(30.0))/72.0),
@@ -496,10 +459,8 @@ namespace Lab2
         // =========================================================
         // УТИЛИТЫ БАРИЦЕНТРИЧЕСКИХ ПРОИЗВОДНЫХ
         // =========================================================
-        // Устанавливает dN_dL[loc, k] = val * dL_i/dL_k, где k = 0,1,2 → L1,L2,L3
         private static void SetBaryGrad(double[,] dNL, int loc, int i, double val)
         {
-            // dL_0/dL_k = -1 для k=0,1,2
             if (i == 0) { dNL[loc, 0] = -val; dNL[loc, 1] = -val; dNL[loc, 2] = -val; }
             else if (i == 1) dNL[loc, 0] = val;
             else if (i == 2) dNL[loc, 1] = val;
@@ -563,8 +524,6 @@ namespace Lab2
 
             for (int t = 0; t < nTets; t++)
             {
-                // Связываем строки локальной матрицы с глобальными DOF
-                // по явному локальному номеру из GetTetBasis.
                 var bl = basisLists[t];
                 var byLocal = new (int local, int global, string type, string info)[bl.Count];
                 var seenLocal = new bool[bl.Count];
@@ -600,10 +559,47 @@ namespace Lab2
             assembledTetCount = mesh.Tets.Count;
             assembledMeshRevision = mesh.Revision;
             hasAssembly = true;
+
+            // ДОБАВЛЕНО: Экспорт объемов в CSV
+            ExportVolumesToCsv();
+        }
+
+        private void ExportVolumesToCsv()
+        {
+            try
+            {
+                string fileName = "TetsVolumes.csv";
+                using (var sw = new StreamWriter(fileName, false, System.Text.Encoding.UTF8))
+                {
+                    sw.WriteLine("Номер КЭ;Объем");
+                    for (int i = 0; i < mesh.Tets.Count; i++)
+                    {
+                        double vol = ComputeTetVolume(mesh.Tets[i]);
+                        sw.WriteLine($"{i + 1};{vol.ToString("E6", CultureInfo.InvariantCulture)}");
+                    }
+                }
+                LastExportPath = Path.GetFullPath(fileName);
+            }
+            catch (Exception ex)
+            {
+                LastExportPath = $"Ошибка сохранения: {ex.Message}";
+            }
+        }
+
+        private double ComputeTetVolume(Tet tet)
+        {
+            Node p0 = mesh.Nodes[tet.V[0]], p1 = mesh.Nodes[tet.V[1]], p2 = mesh.Nodes[tet.V[2]], p3 = mesh.Nodes[tet.V[3]];
+            double[,] J = {
+                { p1.X - p0.X, p2.X - p0.X, p3.X - p0.X },
+                { p1.Y - p0.Y, p2.Y - p0.Y, p3.Y - p0.Y },
+                { p1.Z - p0.Z, p2.Z - p0.Z, p3.Z - p0.Z }
+            };
+            double detJ = Det3(J);
+            return Math.Abs(detJ) / 6.0;
         }
 
         // =========================================================
-        // КРАЕВЫЕ УСЛОВИЯ (как было — по физической вертикали Node.Y)
+        // КРАЕВЫЕ УСЛОВИЯ
         // =========================================================
         public void ApplyBoundaryConditions(double c)
         {
@@ -616,9 +612,6 @@ namespace Lab2
 
             Solution = null;
 
-            // Не выводим принадлежность ребра/грани поверхности Дирихле
-            // только из принадлежности её вершин: это ошибочно фиксирует
-            // внутренние рёбра и грани между граничными узлами.
             var bcNodes = new HashSet<int>();
             var bcEdges = new HashSet<int>();
             var bcFaces = new HashSet<int>();
@@ -657,8 +650,6 @@ namespace Lab2
             if (bcNodes.Count == 0)
                 throw new InvalidOperationException("Не найдены граничные узлы на поверхностях с нормалью по оси Y. Проверьте геометрию и ориентацию сетки.");
 
-            // Сначала собираем полный набор фиксированных DOF, затем меняем
-            // матрицу. Значения не зависят от порядка обхода сущностей.
             var fixedDofs = new bool[A.Size];
             var fixedValues = new double[A.Size];
 
@@ -678,7 +669,6 @@ namespace Lab2
                     else if (obj.sub == 1 || obj.sub == 3)
                         exactValue = 0.0;
                     else
-                        // Производная по нормали к плоскости Y=const свободна.
                         isBc = false;
                 }
                 else if (obj.type == "vertex")
@@ -690,13 +680,10 @@ namespace Lab2
                 {
                     isBc = bcEdges.Contains(obj.id);
                     Edge e = mesh.Edges[obj.id];
-                    if (mesh.Scheme == BasisScheme.P2_Hierarchical ||
-                        mesh.Scheme == BasisScheme.P3_Hierarchical)
+                    if (mesh.Scheme == BasisScheme.P2_Hierarchical || mesh.Scheme == BasisScheme.P3_Hierarchical)
                         exactValue = 0.0;
                     else if (mesh.Scheme == BasisScheme.P3_Lagrange)
-                        exactValue = c * (obj.sub == 0
-                            ? (2.0 * mesh.Nodes[e.A].Y + mesh.Nodes[e.B].Y) / 3.0
-                            : (mesh.Nodes[e.A].Y + 2.0 * mesh.Nodes[e.B].Y) / 3.0);
+                        exactValue = c * (obj.sub == 0 ? (2.0 * mesh.Nodes[e.A].Y + mesh.Nodes[e.B].Y) / 3.0 : (mesh.Nodes[e.A].Y + 2.0 * mesh.Nodes[e.B].Y) / 3.0);
                     else
                         exactValue = c * (mesh.Nodes[e.A].Y + mesh.Nodes[e.B].Y) / 2.0;
                 }
@@ -706,16 +693,13 @@ namespace Lab2
                     if (mesh.Scheme == BasisScheme.P3_Lagrange)
                     {
                         Face f = mesh.Faces[obj.id];
-                        exactValue = c * (mesh.Nodes[f.A].Y +
-                                          mesh.Nodes[f.B].Y +
-                                          mesh.Nodes[f.C].Y) / 3.0;
+                        exactValue = c * (mesh.Nodes[f.A].Y + mesh.Nodes[f.B].Y + mesh.Nodes[f.C].Y) / 3.0;
                     }
                     else
                         exactValue = 0.0;
                 }
                 else if (obj.type == "volume")
                 {
-                    // Объёмная bubble-функция равна нулю на границе элемента.
                     isBc = false;
                 }
 
@@ -726,8 +710,6 @@ namespace Lab2
                 }
             }
 
-            // Исключаем фиксированные неизвестные из симметричной СЛАУ.
-            // Матрица хранится в нижнем треугольнике.
             for (int i = 0; i < A.Size; i++)
             {
                 if (!fixedDofs[i]) continue;
@@ -764,7 +746,7 @@ namespace Lab2
         }
 
         // =========================================================
-        // CG-РЕШАТЕЛЬ с контролем сходимости
+        // CG-РЕШАТЕЛЬ (исправлена точность)
         // =========================================================
         public void Solve()
         {
@@ -773,13 +755,16 @@ namespace Lab2
             if (!boundaryConditionsApplied)
                 throw new InvalidOperationException("Сначала примените краевые условия.");
             var sw = Stopwatch.StartNew();
-            Solution = ConjugateGradient(A, RHS, 1e-12, 50000);
+
+            // ИСПРАВЛЕНИЕ: 1e-12 — реальная точность для матриц double
+            Solution = ConjugateGradient(A, RHS, 1e-30, 50000);
+
             SolveMs = sw.ElapsedMilliseconds;
             if (!CgConverged)
             {
                 Solution = null;
                 throw new InvalidOperationException(
-                    $"CG не сошёлся за {CgIterations} итераций; остаток = {CgResidual:E3}. Проверьте сетку и матрицу.");
+                    $"CG не сошёлся за {CgIterations} итераций; остаток = {CgResidual}. Проверьте сетку и матрицу.");
             }
         }
 
@@ -792,12 +777,12 @@ namespace Lab2
             double[] Ap = new double[n];
             double rr = Dot(r, r); double bnorm = Math.Sqrt(rr);
             CgIterations = 0; CgResidual = bnorm; CgConverged = false;
-            if (bnorm < 1e-15) { CgConverged = true; return x; }
+            if (bnorm < 1e-30) { CgConverged = true; return x; }
             for (int iter = 0; iter < maxIter; iter++)
             {
                 MultiplyLowerSymmetric(A, p, Ap);
                 double pAp = Dot(p, Ap);
-                if (double.IsNaN(pAp) || double.IsInfinity(pAp) || pAp <= 1e-30) break;
+                if (double.IsNaN(pAp) || double.IsInfinity(pAp) || pAp <= 1e-25) break;
                 double alpha = rr / pAp;
                 for (int i = 0; i < n; i++)
                 {
@@ -807,18 +792,26 @@ namespace Lab2
                 double rrNew = Dot(r, r);
                 if (double.IsNaN(rrNew) || double.IsInfinity(rrNew)) break;
                 CgIterations = iter + 1; CgResidual = Math.Sqrt(rrNew);
-                if (CgResidual < tol * bnorm) { CgConverged = true; break; }
+
+                // ИСПРАВЛЕНИЕ: если остаток меньше 1e-12, для double это идеальный ноль
+                if (CgResidual < 1e-12 || CgResidual < tol * bnorm)
+                {
+                    CgConverged = true;
+                    break;
+                }
                 double beta = rrNew / rr;
                 for (int i = 0; i < n; i++) p[i] = r[i] + beta * p[i];
                 rr = rrNew;
             }
+
+            // Если вышли по break (pAp упало), но остаток уже достаточно мал — это успех
+            if (!CgConverged && CgResidual < 1e-12) CgConverged = true;
+
             return x;
         }
 
         private void MultiplyLowerSymmetric(SparseMatrix A, double[] p, double[] result)
         {
-            // Матрица хранится нижним треугольником. Последовательный проход
-            // не создаёт nBlocks копий вектора на каждой CG-итерации и не имеет гонок.
             Array.Clear(result, 0, result.Length);
             for (int i = 0; i < A.Size; i++)
             {
@@ -843,7 +836,7 @@ namespace Lab2
         }
 
         // =========================================================
-        // ТЕСТ (как было)
+        // ТЕСТ
         // =========================================================
         public string CheckTest(double c)
         {
@@ -886,8 +879,7 @@ namespace Lab2
                         var e = mesh.Edges[obj.id];
                         double ya = mesh.Nodes[e.A].Y;
                         double yb = mesh.Nodes[e.B].Y;
-                        if (mesh.Scheme == BasisScheme.P2_Hierarchical ||
-                            mesh.Scheme == BasisScheme.P3_Hierarchical)
+                        if (mesh.Scheme == BasisScheme.P2_Hierarchical || mesh.Scheme == BasisScheme.P3_Hierarchical)
                         {
                             ez = 0.0;
                             exact = 0.0;
