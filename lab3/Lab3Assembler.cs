@@ -924,9 +924,9 @@ namespace Lab2
                 else if (err > maxError) { maxError = err; worstIdx = i; }
                 if (shown < maxShow || i == worstIdx)
                 {
-                    string gs = bad ? "  NaN/Inf" : got.ToString("F4");
+                    string gs = bad ? "  NaN/Inf" : got.ToString("F12");
                     string es = bad ? "    ---   " : err.ToString("E3");
-                    sb.AppendLine($"{i + 1,4} | {obj.type,-8} | {ez,8:F4} | {exact,8:F4} | {gs,8} | {es}");
+                    sb.AppendLine($"{i + 1,4} | {obj.type,-8} | {ez,8:F4} | {exact,8:F12} | {gs,8} | {es}");
                     shown++;
                 }
             }

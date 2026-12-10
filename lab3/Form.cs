@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -325,7 +325,7 @@ namespace Lab2
             sidebar.Controls.Add(new Label
             {
                 Text = "Информация об объекте:",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 13f, FontStyle.Bold),
                 Left = L,
                 Top = y,
                 Width = gbW,
@@ -342,7 +342,7 @@ namespace Lab2
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Font = new Font("Consolas", 8.5f),
+                Font = new Font("Consolas", 14f),
                 BackColor = Color.White,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom
             };

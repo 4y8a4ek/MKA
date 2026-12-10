@@ -51,7 +51,7 @@ namespace Lab2
         private int GetOrAddNode(double x, double y, double z)
         {
             string key = string.Format(CultureInfo.InvariantCulture,
-                "{0:F5}|{1:F5}|{2:F5}", x, y, z);
+                "{0:F12}|{1:F12}|{2:F12}", x, y, z);
             if (nodeMap.TryGetValue(key, out int id)) return id;
             id = Nodes.Count;
             Nodes.Add(new Node(x, y, z));
@@ -149,10 +149,19 @@ namespace Lab2
         {
             double[] xs = { d.X[j, i], d.X[j, i + 1], d.X[j + 1, i + 1], d.X[j + 1, i],
                             d.X[j, i], d.X[j, i + 1], d.X[j + 1, i + 1], d.X[j + 1, i] };
-            double[] ys = { d.Z[k], d.Z[k], d.Z[k], d.Z[k],
-                            d.Z[k + 1], d.Z[k + 1], d.Z[k + 1], d.Z[k + 1] };
-            double[] zs = { d.Y[j, i], d.Y[j, i + 1], d.Y[j + 1, i + 1], d.Y[j + 1, i],
-                            d.Y[j, i], d.Y[j, i + 1], d.Y[j + 1, i + 1], d.Y[j + 1, i] };
+            double[] ys =
+                        {
+                            d.Z[k], d.Z[k], d.Z[k], d.Z[k],
+                            d.Z[k + 1], d.Z[k + 1], d.Z[k + 1], d.Z[k + 1]
+                        };
+
+                                    double[] zs =
+                                    {
+                            d.Y[j, i], d.Y[j, i + 1],
+                            d.Y[j + 1, i + 1], d.Y[j + 1, i],
+                            d.Y[j, i], d.Y[j, i + 1],
+                            d.Y[j + 1, i + 1], d.Y[j + 1, i]
+                        };
 
             int[,,] ids = new int[nu + 1, nv + 1, nw + 1];
             for (int a = 0; a <= nu; a++)
